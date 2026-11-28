@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# Sign with the token on this machine, or over Tailscale SSH on the machine that has it. Linux and WSL2.
+set -euo pipefail
+shopt -s extglob nullglob dotglob
+
+usage() {
+  cat <<'USAGE'
+usage: rsign [-o DIR] [--pages A|F|L|1,3] [--pin-stdin] FILE...   sign (here if the token is plugged in, else on the host)
+       rsign --check                               test the token and signer (no PIN)
+       rsign --token                               exit 0 if the token is plugged in, here or on the host
+       rsign -H HOST ...                           always use that host
+
+       rsign setup host                  let other machines sign with this one's token
+       rsign setup client HOST           sign on that host when no token is plugged in here
+
+Signed files are written as name_Signed.ext beside the originals (or into -o DIR).
+USAGE
+}
+die() { echo "rsign: $*" >&2; exit 1; }
+
+self=${BASH_SOURCE[0]}
+installed=$HOME/.local/bin/rsign
+signer=${RSIGN_SIGNER:-$HOME/.local/bin/icegate-sign}
+base=${RSIGN_DIR:-$HOME/.cache/rsign}
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/rsign/host
+
+token_here() { # any Hypersecu USB device
+  local f
+  for f in "${RSIGN_SYSFS:-/sys/bus/usb/devices}"/*/idVendor; do
+    [[ $(< "$f") != 2ccf ]] || return 0
+  done
+  return 1
+}
+
+lock() { # one signing at a time on the token
+  mkdir -p "$base"
+  exec 9> "$base/lock"
+  if ! flock -n 9; then
+    echo "another signing is running, waiting..." >&2
+    flock -w 120 9 || die "token still busy"
+  fi
+}
+
+# ---- host side, called over SSH -------------------------------------------
+
+job_dir() {
+  [[ ${1:-} =~ ^job\.[A-Za-z0-9]+$ && -d $base/$1 ]] || die "no such job"
+  echo "$base/$1"
+}
+
+serve() {
+  umask 077
+  local d
+  case ${1:-} in
+    new) # tar on stdin -> job id on stdout
+      mkdir -p "$base"
+      find "$base" -maxdepth 1 -name 'job.*' -mtime +0 -exec rm -rf -- {} + # leftovers of broken runs
+      d=$(mktemp -d "$base/job.XXXXXXXX")
+      mkdir "$d/in" "$d/out"
+      tar -xf - -C "$d/in" || { rm -rf -- "$d"; exit 1; }
+      echo "${d##*/}"
+      ;;
+    sign)
+      d=$(job_dir "${2:-}")
+      lock
+      "$signer" sign -o "$d/out" "${@:3}" "$d"/in/* # $3.. = --pages X, --pin-stdin
+      ;;
+    fetch) d=$(job_dir "${2:-}"); tar -cf - -C "$d/out" . ;;
+    rm) d=$(job_dir "${2:-}"); rm -rf -- "$d" ;;
+    check) "$signer" doctor ;;
+    token) token_here ;;
+    *) die "unknown request" ;;
+  esac
+}
+
+# ---- setup ------------------------------------------------------------------
+
+install_self() {
+  [[ $self -ef $installed ]] || install -Dm755 "$self" "$installed"
+}
+
+tailscale_up() {
+  [[ -d /usr/lib/modules/$(uname -r) ]] || die "the kernel was updated: reboot, then run this again"
+  sudo systemctl enable --now tailscaled
+  tailscale status > /dev/null 2>&1 || sudo tailscale up
+}
+
+setup_host() {
+  command -v pacman > /dev/null || die "host setup supports Arch and CachyOS only"
+  local repo
+  repo=$(cd -- "$(dirname -- "$self")/.." && pwd)
+  [[ -f $repo/pyproject.toml ]] || die "run it from the repo: remote/rsign setup host"
+  sudo pacman -S --needed tailscale
+  uv tool install --force --reinstall "$repo"
+  install_self
+
+  # Token access without a local desktop login.
+  echo "ACTION==\"add|change\", SUBSYSTEM==\"usb\", ENV{DEVTYPE}==\"usb_device\", ATTR{idVendor}==\"2ccf\", ATTR{idProduct}==\"080a\", OWNER=\"$USER\"" |
+    sudo tee /etc/udev/rules.d/99-hyp2003.rules > /dev/null
+  sudo udevadm control --reload
+  sudo udevadm trigger --subsystem-match=usb
+
+  tailscale_up
+  sudo tailscale set --ssh # Tailscale checks who is connecting: no keys, passwords or sshd
+  echo
+  echo "on each client run: rsign setup client $USER@$(tailscale ip -4)"
+}
+
+setup_client() {
+  local addr=${1:-}
+  [[ -n $addr && $addr != -* ]] || die "use: rsign setup client user@host"
+  if ! grep -qi microsoft /proc/version && command -v pacman > /dev/null; then # WSL uses Windows' Tailscale
+    sudo pacman -S --needed tailscale openssh
+    tailscale_up
+  fi
+  command -v ssh > /dev/null || die "first run: sudo apt install openssh-client"
+  install_self
+  mkdir -p "${conf%/*}"
+  echo "$addr" > "$conf"
+  echo "done. Test with: rsign --check"
+}
+
+case ${1:-} in
+  serve) shift; serve "$@"; exit ;;
+  setup)
+    [[ $EUID -ne 0 ]] || die "run as your normal user, not root"
+    case ${2:-} in
+      host) setup_host ;;
+      client) setup_client "${3:-}" ;;
+      *) usage >&2; exit 2 ;;
+    esac
+    exit
+    ;;
+esac
+
+# ---- sign -------------------------------------------------------------------
+
+host=${RSIGN_HOST:-}
+if [[ -z $host && -r $conf ]]; then read -r host < "$conf" || true; fi
+forced='' outdir='' pages='' check='' pinstdin='' query=''
+files=()
+while (($#)); do
+  case $1 in
+    -H) host=${2:?-H needs a host}; forced=1; shift 2 ;;
+    -o) outdir=${2:?-o needs a directory}; shift 2 ;;
+    --pages) pages=${2:?--pages needs a value}; shift 2 ;;
+    --check) check=1; shift ;;
+    --token) query=1; shift ;;
+    --pin-stdin) pinstdin=1; shift ;; # for scripts: one line on stdin, never an argument
+    -h | --help) usage; exit 0 ;;
+    --) shift; files+=("$@"); break ;;
+    -*) die "unknown option $1" ;;
+    *) files+=("$1"); shift ;;
+  esac
+done
+if [[ -n $query ]]; then
+  [[ -z $forced ]] && token_here && exit 0
+  [[ -n $host && $host != -* ]] || exit 1
+  # Never waits for input: callers are unattended.
+  timeout 20 "${RSIGN_SSH:-ssh}" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new \
+    "$host" ".local/bin/rsign serve token" < /dev/null > /dev/null 2>&1 || exit 1
+  exit 0
+fi
+[[ -n $check ]] || ((${#files[@]})) || { usage >&2; exit 2; }
+[[ -z $pages || $pages =~ ^([AFL]|[0-9]+(,[0-9]+)*)$ ]] || die "bad --pages value"
+[[ -z $outdir || -d $outdir ]] || die "no such directory: $outdir"
+
+# Normal local signing: the token is here, or there is no host to ask.
+if [[ -z $forced ]] && { token_here || [[ -z $host ]]; }; then
+  [[ -x $signer ]] || die "icegate-sign is not installed here (rsign setup host, or rsign setup client)"
+  [[ -z $check ]] || exec "$signer" doctor
+  lock
+  exec "$signer" sign ${outdir:+-o "$outdir"} ${pages:+--pages "$pages"} ${pinstdin:+--pin-stdin} -- "${files[@]}"
+fi
+
+[[ -n $host && $host != -* ]] || die "bad host"
+work=$(mktemp -d)
+job='' keep=''
+opts=(-o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new) # a changed host key is still refused
+run() { "${RSIGN_SSH:-ssh}" "${opts[@]}" "$@"; }
+remote=.local/bin/rsign
+cleanup() {
+  [[ -z $job ]] || run "$host" "$remote serve rm $job" || echo "rsign: could not delete $job on the host" >&2
+  [[ -n $keep ]] || rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+echo "signing on $host" >&2
+if [[ -n $check ]]; then
+  run "$host" "$remote serve check"
+  exit
+fi
+
+# Check everything here, before connecting or asking for the PIN.
+rc=0
+declare -A destdir=()
+upload=()
+for f in "${files[@]}"; do
+  [[ -f $f && ! -L $f ]] || die "$f: not a regular file"
+  name=${f##*/}
+  ext=${name##*.}
+  [[ ${ext,,} =~ ^(pdf|be|sb|txt|xml)$ ]] || die "$f: unsupported type"
+  dir=$(cd -- "$(dirname -- "$f")" && pwd)
+  stem=${name%.*}
+  signed=${stem//+([[:space:]])/_}_Signed.$ext
+  [[ -z ${destdir[$signed]:-} ]] || die "$f: another input would also produce $signed"
+  to=${outdir:-$dir}
+  destdir[$signed]=$to
+  if [[ -e $to/$signed || -L $to/$signed ]]; then
+    echo "$f: skipped, $to/$signed exists" >&2
+    rc=1
+    continue
+  fi
+  upload+=(-C "$dir" "./$name")
+done
+((${#upload[@]})) || exit 1
+
+job=$(tar -cf - "${upload[@]}" | run "$host" "$remote serve new") || die "could not send files to $host"
+[[ $job =~ ^job\.[A-Za-z0-9]+$ ]] || { job=''; die "unexpected reply from the host"; }
+
+# With --pin-stdin the PIN travels from our stdin through the connection; otherwise the prompt appears here.
+if [[ -n $pinstdin ]]; then tty=() flags=--pin-stdin; else tty=(-t) flags=''; fi
+run "${tty[@]}" "$host" "$remote serve sign $job ${pages:+--pages $pages} $flags" || rc=1
+
+mkdir "$work/out"
+if ! run "$host" "$remote serve fetch $job" | tar -xf - -C "$work/out"; then
+  echo "rsign: could not fetch results; they stay on the host for a day in ~/.cache/rsign/$job/out" >&2
+  job=''
+  exit 1
+fi
+
+saved=0
+for f in "$work/out"/*; do
+  name=${f##*/}
+  to=${destdir[$name]:-${outdir:-$PWD}}
+  # Never overwrite: hard-link a temp file, or create exclusively where links fail.
+  tmp=$(mktemp "$to/.rsign.XXXXXX") && cp -- "$f" "$tmp" && chmod 644 "$tmp" || tmp=''
+  if [[ -n $tmp ]] && ln -T -- "$tmp" "$to/$name" 2> /dev/null; then
+    echo "saved $to/$name"
+    saved=$((saved + 1))
+  elif (set -C; cat -- "$f" > "$to/$name") 2> /dev/null; then
+    echo "saved $to/$name"
+    saved=$((saved + 1))
+  else
+    echo "rsign: could not save $to/$name; signed copy kept at $f" >&2
+    keep=1 rc=1
+  fi
+  [[ -z $tmp ]] || rm -f -- "$tmp"
+done
+((saved)) || rc=1
+exit "$rc"

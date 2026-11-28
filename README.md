@@ -29,6 +29,19 @@ Other options: `--cert NAME` (several certificates), `--pin-stdin` (read the PIN
 
 All files are validated before the PIN prompt. Outputs are never overwritten, spaces become underscores, and a wrong PIN is not retried. The PIN is never stored. `verify` checks integrity only, not certificate trust or ICEGATE acceptance.
 
+## Sign from another machine
+
+`remote/rsign` signs on this machine when the token is plugged in, and otherwise over Tailscale SSH on the machine that has it. A machine is neither host nor client until you set it up, from this folder:
+
+```sh
+remote/rsign setup host                      # share this machine's token (Arch/CachyOS)
+remote/rsign setup client USER@HOST_ADDRESS  # use another machine's token (Linux or WSL2)
+rsign --check                                # test token and signer, no PIN
+rsign invoice.pdf bill.sb                    # sign
+```
+
+No SSH keys or passwords are needed. Details, including Windows (WSL2): [remote/README.md](remote/README.md).
+
 ## Formats
 
 | Type | Output |
