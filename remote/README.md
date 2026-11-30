@@ -12,15 +12,22 @@ On the machine that will share its token (Arch or CachyOS), from the repo:
 remote/rsign setup host      # prints the client command
 ```
 
-Keep it awake (no suspend, including on lid close). In the Tailscale admin page, disable key expiry for it.
+If it stops for a kernel-update reboot, reboot and run `remote/rsign setup host` again (or `sudo tailscale set --ssh` after logging in to Tailscale) so Tailscale SSH is enabled. Keep the host awake (no suspend, including on lid close), and disable key expiry for it in the Tailscale admin page (default is 180 days).
 
-On each other machine:
+On each other machine, from the repo (make sure `~/.local/bin` is in `PATH`):
 
 ```sh
 remote/rsign setup client USER@HOST_ADDRESS
 ```
 
-A machine can be both: run both commands, pointing `setup client` at the other machine.
+A machine can be both: run both commands, pointing `setup client` at the other machine. Note that moving the USB token to a client only signs locally there if `icegate-sign`, the token driver, and the udev rule are also installed on that machine.
+
+If `tailscale status` warns that `systemd-resolved` and `NetworkManager` are wired together incorrectly (common on Arch/CachyOS, breaking MagicDNS hostnames):
+
+```sh
+sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+sudo systemctl restart NetworkManager tailscaled
+```
 
 Windows: install Tailscale for Windows (not inside WSL), run `wsl --install` in PowerShell, then run the client command inside Ubuntu. Windows files are under `/mnt/c/Users/...`.
 

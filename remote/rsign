@@ -103,7 +103,7 @@ setup_host() {
   tailscale_up
   sudo tailscale set --ssh # Tailscale checks who is connecting: no keys, passwords or sshd
   echo
-  echo "on each client run: rsign setup client $USER@$(tailscale ip -4)"
+  echo "on each client run (from this repo): remote/rsign setup client $USER@$(tailscale ip -4)"
 }
 
 setup_client() {

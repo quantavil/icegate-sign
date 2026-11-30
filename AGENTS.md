@@ -9,7 +9,8 @@ Guidance for work in this repository: a Linux-native CLI that signs ICEGATE file
 - `src/icegate_sign/token.py`: PKCS#11 session, certificate/key selection, `Key.sign_hashed`.
 - `src/icegate_sign/cli.py`: subcommands `sign` (`-n` dry run, `-o` output dir, `--pages`, `--cert`, `--module`), `verify`, `certs`, `doctor`; validation before the PIN prompt.
 - `src/icegate_sign/files.py`: `publish`, the only way outputs are written (temp file + hard link, exclusive-create fallback for FAT/exFAT).
-- `tests/`: software-key tests only (`FakeKey`); no token is needed. Run `uv run pytest -q`. Set `ICEGATE_GOLDEN=<folder>` to also verify real nCode-signed `*[signed].sb/.be` files.
+- `remote/rsign`: Bash wrapper that signs locally when a Hypersecu token (`2ccf`) is plugged in, or sends jobs over Tailscale SSH (`sudo tailscale set --ssh`) to a host running `icegate-sign`; setup and Tailscale details are in `remote/README.md`.
+- `tests/`: software-key tests (`FakeKey`) plus `test_remote.py` (fake SSH + fake signer); no token is needed. Run `uv run pytest -q`. Set `ICEGATE_GOLDEN=<folder>` to also verify real nCode-signed `*[signed].sb/.be` files.
 
 ## Invariants (do not break)
 
@@ -23,7 +24,7 @@ Guidance for work in this repository: a Linux-native CLI that signs ICEGATE file
 
 ## Status and what is unverified
 
-Verified: text format against the official utility's output (`110Signed.be`) and real nCode `.sb` files; PDF and text signing with software keys; on a real HYP2003 token, `certs`, `doctor` and PDF signing (`pdfsig` valid), and ICEGATE accepted a signed file (user-reported 2026-10-27).
+Verified: text format against the official utility's output (`110Signed.be`) and real nCode `.sb` files; PDF and text signing with software keys; on a real HYP2003 token, `certs`, `doctor` and PDF signing (`pdfsig` valid), ICEGATE accepted a signed file (user-reported 2026-10-27), and remote signing via `remote/rsign --pin-stdin` over Tailscale SSH between two CachyOS machines (`cachyos-x8665` host, `cachyos-x8664` client, 2026-11-30).
 Token: OpenSC cannot read the HYP2003 (Feitian ENTERSAFE-ESPK layout, not PKCS#15), so the default module is the vendor `libcastle_v2.so.1.0.0` (searched in `~/.local/lib/hyp2003/`, then `~/Documents/hyp2003-linux-driver/`; override with `--module` or `ICEGATE_PKCS11_MODULE`). It is proprietary and must never be committed.
 Not verified: signing `.be`/`.sb`/`.txt`/`.xml` on a real token (compare one byte for byte with a known nCode output), real signed XML, and whether anything checks the PDF stamp's look.
 Not implemented: nCode's JSON signer (`digSign` block), encrypted PDFs. `verify` is integrity-only (no trust or revocation checks).
@@ -34,4 +35,5 @@ Not implemented: nCode's JSON signer (`digSign` block), encrypted PDFs. `verify`
 - `.gitignore` globs: `[signed]` is a character class, so the output pattern is written `*\[signed\].*`. An unescaped version silently ignored `cli.py` and `token.py`.
 - `pdf.py` temporarily swaps pyHanko's `SignatureObject` to keep empty `/Reason` and `/Location`; revisit when upgrading pyHanko.
 - The signing certificate on the maintainer's token expires 2026-12-10.
+- Tailscale for `remote/rsign`: uses `tailscaled.service` and Tailscale SSH (`"RunSSH": true` via `sudo tailscale set --ssh`, not `sshd`) with both host and client on the same Tailscale account, key expiry disabled on the host, and ACL `"accept"` (instead of `"check"`) for unattended `--pin-stdin` runs. On CachyOS/Arch, `/etc/resolv.conf` must symlink to `/run/systemd/resolve/stub-resolv.conf` so `NetworkManager` and `systemd-resolved` don't break MagicDNS.
 - Reverse-engineering notes: ICEGATE's JS calls the nCode local server (`signservice/signdata`); methods `icegatetextSigning` and `signPdfFileClientIcegate` map to `PKICtrl.signTextFiles` and `signPDFFile`. Decompiled with `jadx` from `nCodePkiComponentV4.jar` (vendor file, never commit it).
