@@ -46,12 +46,12 @@ No SSH keys or passwords are needed. Details, including Windows (WSL2): [remote/
 
 | Type | Output |
 |---|---|
-| `.be` `.sb` `.txt` `.xml` | ICEGATE "Text or XML" format: the text plus `<START-SIGNATURE>`, `<START-CERTIFICATE>` and `<SIGNER-VERSION>` tags (RSA PKCS#1 v1.5, SHA-1 DigestInfo over the SHA-256 of the trimmed text). XML is signed the same way, not with XMLDSig. |
+| `.be` `.sb` `.txt` `.xml` | ICEGATE "Text or XML" format: the text plus `<START-SIGNATURE>`, `<START-CERTIFICATE>` and `<SIGNER-VERSION>` tags (RSA PKCS#1 v1.5 over the SHA-256 of the trimmed text: SHA-1 DigestInfo first, falling back to SHA-256 DigestInfo if the token rejects SHA-1, matching nCode). XML is signed the same way, not with XMLDSig. |
 | `.pdf` | One detached CMS signature (SHA-256) per page, with a small visible stamp (name and date) at the bottom left. |
 
 These formats were derived by analysing ICEGATE's signing page and the nCode PKI component it calls, and checked against real files from the official utility. No vendor code is included. Not implemented: the JSON signer and encrypted PDFs.
 
-Status: PDF signing on a real HYP2003 token is verified and accepted by ICEGATE. Text formats match the official output in tests but have not been signed on a real token yet.
+Status: PDF signing and SHA-1-path `.sb` signing on a real HYP2003 token are verified and accepted by ICEGATE. The SHA-256 fallback path for `.sb` files signs and verifies locally on a newer HYP2003 token; ICEGATE portal acceptance of the fallback signature has not been confirmed yet.
 
 ## Develop
 

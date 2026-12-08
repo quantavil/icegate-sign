@@ -16,7 +16,7 @@ Guidance for work in this repository: a Linux-native CLI that signs ICEGATE file
 
 - Never store, log or pass the PIN via argv/env; prompt once per run; never retry `C_Login`.
 - Never overwrite an output; write via temp file + `os.link`; refuse symlinked inputs; validate every file before asking for the PIN.
-- Sign with `CKM_RSA_PKCS` and our own DigestInfo (`token.DIGEST_INFO`). No silent hash fallback: text uses SHA-1 DigestInfo over the 32-byte SHA-256 digest, PDF uses SHA-256, exactly as nCode does. Every signature is verified against the certificate before it is returned.
+- Sign with `CKM_RSA_PKCS` and our own DigestInfo (`token.DIGEST_INFO`). `Key.sign_hashed` never silently swaps hashes; PDF uses SHA-256, and text uses SHA-1 over the 32-byte SHA-256 digest with fallback to SHA-256 over that same 32-byte SHA-256 digest when the token rejects SHA-1 with `PKCS11Error` (matching `SigningServiceSHA2.signSHA2` in the 2026-11-26 `nCodePkiComponentV4.jar`). Every signature is verified against the certificate before it is returned.
 - Text/XML files are signed as raw bytes with leading/trailing bytes <= 0x20 trimmed. ICEGATE gives XML no special format: the tags are appended after the document (no XMLDSig).
 - PDF defaults follow ICEGATE's website except a compact stamp (box `5,8,185,52`, common name only, no email), all pages, detached CMS (`adbe.pkcs7.detached`), empty Reason/Location, creator `(n)Code Solutions`.
 - Don't add `pyhanko[pkcs11]` (its `python-pkcs11` pin conflicts); the token code is our own.
@@ -24,9 +24,9 @@ Guidance for work in this repository: a Linux-native CLI that signs ICEGATE file
 
 ## Status and what is unverified
 
-Verified: text format against the official utility's output (`110Signed.be`) and real nCode `.sb` files; PDF and text signing with software keys; on a real HYP2003 token, `certs`, `doctor` and PDF signing (`pdfsig` valid), ICEGATE accepted a signed file (user-reported 2026-10-27), and remote signing via `remote/rsign --pin-stdin` over Tailscale SSH between two CachyOS machines (`cachyos-x8665` host, `cachyos-x8664` client, 2026-11-30).
+Verified: text format against the official utility's output (`110Signed.be`) and real nCode `.sb` files; PDF and text signing (including SHA-256 fallback) with software keys; on real HYP2003 tokens, `certs`, `doctor`, PDF signing (`pdfsig` valid, ICEGATE accepted 2026-10-27), SHA-1 `.sb` signing accepted by ICEGATE (2026-12-08, `1120_Signed.sb`), SHA-256 fallback `.sb` signing + `verify` on a newer SHA-1-rejecting token (`HS32509050310541`, 2026-12-08), and remote signing via `remote/rsign --pin-stdin` over Tailscale SSH between two CachyOS machines (`cachyos-x8665` host, `cachyos-x8664` client, 2026-11-30).
 Token: OpenSC cannot read the HYP2003 (Feitian ENTERSAFE-ESPK layout, not PKCS#15), so the default module is the vendor `libcastle_v2.so.1.0.0` (searched in `~/.local/lib/hyp2003/`, then `~/Documents/hyp2003-linux-driver/`; override with `--module` or `ICEGATE_PKCS11_MODULE`). It is proprietary and must never be committed.
-Not verified: signing `.be`/`.sb`/`.txt`/`.xml` on a real token (compare one byte for byte with a known nCode output), real signed XML, and whether anything checks the PDF stamp's look.
+Not verified: ICEGATE portal acceptance of the SHA-256 fallback `.sb` signature (and byte-for-byte comparison of a real-token `.be`/`.sb` against nCode), real signed XML, and whether anything checks the PDF stamp's look.
 Not implemented: nCode's JSON signer (`digSign` block), encrypted PDFs. `verify` is integrity-only (no trust or revocation checks).
 
 ## Gotchas
@@ -34,6 +34,6 @@ Not implemented: nCode's JSON signer (`digSign` block), encrypted PDFs. `verify`
 - Skipped outputs (already exist) and any failure make `sign` exit 1.
 - `.gitignore` globs: `[signed]` is a character class, so the output pattern is written `*\[signed\].*`. An unescaped version silently ignored `cli.py` and `token.py`.
 - `pdf.py` temporarily swaps pyHanko's `SignatureObject` to keep empty `/Reason` and `/Location`; revisit when upgrading pyHanko.
-- The signing certificate on the maintainer's token expires 2026-12-10.
+- The signing certificate on the maintainer's old token expires 2026-12-10; the replacement token (`HS32509050310541`, expires 2028-12-04) rejects SHA-1 DigestInfo with `CKR_DEVICE_ERROR`.
 - Tailscale for `remote/rsign`: uses `tailscaled.service` and Tailscale SSH (`"RunSSH": true` via `sudo tailscale set --ssh`, not `sshd`) with both host and client on the same Tailscale account, key expiry disabled on the host, and ACL `"accept"` (instead of `"check"`) for unattended `--pin-stdin` runs. On CachyOS/Arch, `/etc/resolv.conf` must symlink to `/run/systemd/resolve/stub-resolv.conf` so `NetworkManager` and `systemd-resolved` don't break MagicDNS.
 - Reverse-engineering notes: ICEGATE's JS calls the nCode local server (`signservice/signdata`); methods `icegatetextSigning` and `signPdfFileClientIcegate` map to `PKICtrl.signTextFiles` and `signPDFFile`. Decompiled with `jadx` from `nCodePkiComponentV4.jar` (vendor file, never commit it).
