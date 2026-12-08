@@ -51,7 +51,7 @@ No SSH keys or passwords are needed. Details, including Windows (WSL2): [remote/
 
 These formats were derived by analysing ICEGATE's signing page and the nCode PKI component it calls, and checked against real files from the official utility. No vendor code is included. Not implemented: the JSON signer and encrypted PDFs.
 
-Status: PDF signing and SHA-1-path `.sb` signing on a real HYP2003 token are verified and accepted by ICEGATE. The SHA-256 fallback path for `.sb` files signs and verifies locally on a newer HYP2003 token; ICEGATE portal acceptance of the fallback signature has not been confirmed yet.
+Status: PDF signing and `.sb` signing (both SHA-1 and the SHA-256 fallback on newer SHA-1-blocking HYP2003 tokens) are verified on real tokens and accepted by ICEGATE.
 
 ## Develop
 

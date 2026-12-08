@@ -24,9 +24,9 @@ Guidance for work in this repository: a Linux-native CLI that signs ICEGATE file
 
 ## Status and what is unverified
 
-Verified: text format against the official utility's output (`110Signed.be`) and real nCode `.sb` files; PDF and text signing (including SHA-256 fallback) with software keys; on real HYP2003 tokens, `certs`, `doctor`, PDF signing (`pdfsig` valid, ICEGATE accepted 2026-10-27), SHA-1 `.sb` signing accepted by ICEGATE (2026-12-08, `1120_Signed.sb`), SHA-256 fallback `.sb` signing + `verify` on a newer SHA-1-rejecting token (`HS32509050310541`, 2026-12-08), and remote signing via `remote/rsign --pin-stdin` over Tailscale SSH between two CachyOS machines (`cachyos-x8665` host, `cachyos-x8664` client, 2026-11-30).
+Verified: text format against the official utility's output (`110Signed.be` and byte-for-byte against `1107Signed.sb` on the SHA-256 fallback path) and real nCode `.sb` files; PDF and text signing (including SHA-256 fallback) with software keys; on real HYP2003 tokens, `certs`, `doctor`, PDF signing (`pdfsig` valid, ICEGATE accepted 2026-10-27 and 2026-12-08 with `HS32509050310541`), SHA-1 `.sb` signing accepted by ICEGATE (2026-12-08, `1120_Signed.sb`), SHA-256 fallback `.sb` signing + `verify` + ICEGATE acceptance on the newer SHA-1-rejecting token (`HS32509050310541`, 2026-12-08, `1097_Signed.sb`), and remote signing via `remote/rsign --pin-stdin` over Tailscale SSH between two CachyOS machines (`cachyos-x8665` host, `cachyos-x8664` client, 2026-11-30).
 Token: OpenSC cannot read the HYP2003 (Feitian ENTERSAFE-ESPK layout, not PKCS#15), so the default module is the vendor `libcastle_v2.so.1.0.0` (searched in `~/.local/lib/hyp2003/`, then `~/Documents/hyp2003-linux-driver/`; override with `--module` or `ICEGATE_PKCS11_MODULE`). It is proprietary and must never be committed.
-Not verified: ICEGATE portal acceptance of the SHA-256 fallback `.sb` signature (and byte-for-byte comparison of a real-token `.be`/`.sb` against nCode), real signed XML, and whether anything checks the PDF stamp's look.
+Not verified: real signed XML, and whether anything checks the PDF stamp's look.
 Not implemented: nCode's JSON signer (`digSign` block), encrypted PDFs. `verify` is integrity-only (no trust or revocation checks).
 
 ## Gotchas
